@@ -22,6 +22,23 @@ Chart.register(
   ChartDataLabels,
 );
 
+function formatarValorGrafico(value: number): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "";
+
+  if (Math.abs(value) >= 1000) {
+    const emMil = (value / 1000).toLocaleString("pt-BR", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+    return `${emMil} mil`;
+  }
+
+  return value.toLocaleString("pt-BR", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
+}
+
 export default function ComparativoResultados({
   mes,
   ano,
@@ -132,31 +149,15 @@ export default function ComparativoResultados({
             tooltip: {
               callbacks: {
                 label: function (context: any) {
-                  return `${new Intl.NumberFormat("pt-BR", {
+                  return new Intl.NumberFormat("pt-BR", {
                     minimumFractionDigits: 0,
                     maximumFractionDigits: 0,
-                  }).format(context.raw)}`;
+                  }).format(context.raw);
                 },
               },
             },
             datalabels: {
-              formatter: (value: number) => {
-                return `${Number(
-                  new Intl.NumberFormat("pt-BR", {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: 0,
-                  }).format(value),
-                ).toFixed(1)} ${
-                  Number(
-                    new Intl.NumberFormat("pt-BR", {
-                      minimumFractionDigits: 0,
-                      maximumFractionDigits: 0,
-                    }).format(value),
-                  ) > 999.99
-                    ? "mil"
-                    : ""
-                }`;
-              },
+              formatter: (value: number) => formatarValorGrafico(value),
             },
           },
           scales: {
