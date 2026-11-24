@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { SideBarContext } from "../contexts/SideBarMenuContext";
 import { InputMask } from "@react-input/mask";
 import { intervalToDuration } from "date-fns";
@@ -45,6 +45,7 @@ export default function MelhorarPlanos({ upgrade }: { upgrade: boolean }) {
   const { dataToken } = useContext(SideBarContext);
   const [isAnnual, setIsAnnual] = useState(false);
   const [wait, setWait] = useState(false);
+  const subscriptionInProgress = useRef(false);
   const [selectedAccommodations, setSelectedAccommodations] = useState([1]);
   const [acomodacoesAtivas, setAcomodacoesAtivas] = useState(0);
   const [isPaymentOpen, setIsPaymentOpen] = useState(false);
@@ -67,6 +68,12 @@ export default function MelhorarPlanos({ upgrade }: { upgrade: boolean }) {
   const [notify, setNotify] = useState({ type: 1, text: "" });
   const [showNotify, setShowNotify] = useState<boolean>(false);
   const [pixLoading, setPixLoading] = useState(false);
+
+  useEffect(() => {
+    if (!wait) {
+      subscriptionInProgress.current = false;
+    }
+  }, [wait]);
 
   const calculateExpirationTime = () => {
     if (!expireDate) return { hours: 0, minutes: 0, seconds: 0 };
@@ -319,8 +326,19 @@ export default function MelhorarPlanos({ upgrade }: { upgrade: boolean }) {
         if (data.pagamento) {
           pagamentoCartao(data.pagamento, cartao);
         }
+        else {
+          setWait(false);
+        }
       })
-      .catch((err) => console.log(err));
+      .catch((err) => {
+        console.log(err);
+        setWait(false);
+        setNotify({
+          type: 2,
+          text: "Erro de comunicação. Tente novamente.",
+        });
+        setShowNotify(true);
+      });
   }
 
   // Função para gerar PIX
@@ -967,8 +985,10 @@ export default function MelhorarPlanos({ upgrade }: { upgrade: boolean }) {
             <div className="flex gap-4">
               {!wait && (
                 <button
+                  disabled={subscriptionInProgress.current}
                   className="flex-1 py-2 px-4 bg-[#76EAB7] hover:bg-[#79EECE] text-[#0E3447] rounded-lg font-semibold"
                   onClick={async () => {
+                    if (subscriptionInProgress.current) return;
                     const numCard = document.getElementById(
                       "num-card",
                     ) as HTMLInputElement;
@@ -984,6 +1004,7 @@ export default function MelhorarPlanos({ upgrade }: { upgrade: boolean }) {
                       dataValid.value.length == 9 &&
                       cvc.value.length == 3
                     ) {
+                      subscriptionInProgress.current = true;
                       const card = {
                         card: numCard.value,
                         date: dataValid.value,

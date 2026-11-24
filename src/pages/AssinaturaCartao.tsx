@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import posthog from "../posthog";
+import posthog, { identifyUser } from "../posthog";
 
 type SubscriptionCycle = "MONTHLY" | "YEARLY";
 
@@ -18,6 +18,7 @@ interface SubscriptionResponse {
   message?: string | string[];
   providerStatus?: number;
   errors?: { code?: string; description?: string }[];
+  reminderScheduled?: boolean | null;
 }
 
 interface SubscriptionQuote {
@@ -25,6 +26,11 @@ interface SubscriptionQuote {
   planAccommodations: number;
   freeDays: number;
   nextDueDate: string;
+  identity: {
+    email: string;
+    nome: string;
+    create_date: string;
+  };
 }
 
 function formatCurrency(value: number) {
@@ -37,6 +43,17 @@ function formatCurrency(value: number) {
 function formatDate(value: string) {
   const [, month, day] = value.slice(0, 10).split("-");
   return `${day}/${month}`;
+}
+
+function captureCheckoutEvent(
+  event: string,
+  properties: Record<string, unknown>,
+) {
+  try {
+    posthog.capture(event, properties);
+  } catch (trackingError) {
+    console.error(`Não foi possível registrar o evento ${event}.`, trackingError);
+  }
 }
 
 export default function AssinaturaCartao() {
@@ -68,13 +85,17 @@ export default function AssinaturaCartao() {
   const [success, setSuccess] = useState(false);
   const [quote, setQuote] = useState<SubscriptionQuote | null>(null);
   const [loginToken, setLoginToken] = useState("");
+  const [emailReminder, setEmailReminder] = useState(true);
+  const [redirectError, setRedirectError] = useState("");
   const openedEventSent = useRef(false);
+  const submittedEventSent = useRef(false);
+  const submissionInProgress = useRef(false);
 
   useEffect(() => {
     if (!validCheckout || !cycle) return;
 
     if (!openedEventSent.current) {
-      posthog.capture("credit_card_checkout_opened", {
+      captureCheckoutEvent("credit_card_checkout_opened", {
         cycle,
         qtdAcomodacao: accommodations,
       });
@@ -83,6 +104,7 @@ export default function AssinaturaCartao() {
 
     let active = true;
     const query = new URLSearchParams({
+      saasId: String(saasId),
       qtdAcomodacao: String(accommodations),
       cycle,
     });
@@ -104,8 +126,17 @@ export default function AssinaturaCartao() {
         if (
           active &&
           Number.isFinite(result.value) &&
-          typeof result.nextDueDate === "string"
+          typeof result.nextDueDate === "string" &&
+          result.identity?.email
         ) {
+          try {
+            identifyUser(result.identity);
+          } catch (trackingError) {
+            console.error(
+              "Não foi possível identificar a pessoa no PostHog.",
+              trackingError,
+            );
+          }
           setQuote(result);
         }
       })
@@ -122,26 +153,50 @@ export default function AssinaturaCartao() {
     return () => {
       active = false;
     };
-  }, [accommodations, apiURL, cycle, validCheckout]);
+  }, [accommodations, apiURL, cycle, saasId, validCheckout]);
 
   useEffect(() => {
     if (!success || !loginToken) return;
 
     const redirectTimer = window.setTimeout(() => {
-      window.localStorage.setItem("ph_token_acc", loginToken);
-      window.localStorage.setItem("tour-relatorio", "true");
-      window.localStorage.setItem("tour", "true");
-      window.localStorage.setItem("ph-checkout-start-tour", "true");
+      try {
+        window.localStorage.setItem("ph_token_acc", loginToken);
+        window.localStorage.setItem("tour-relatorio", "true");
+        window.localStorage.setItem("tour", "true");
+        window.localStorage.setItem("ph-checkout-start-tour", "true");
+      } catch (storageError) {
+        console.error(
+          "Não foi possível salvar a sessão neste navegador.",
+          storageError,
+        );
+        setRedirectError(
+          "A assinatura foi criada, mas este navegador bloqueou o início da sessão. Abra o ProHost no Safari ou Chrome e entre com seu cadastro.",
+        );
+        return;
+      }
       window.location.assign("/dashboard");
     }, 1200);
 
     return () => window.clearTimeout(redirectTimer);
   }, [loginToken, success]);
 
+  function captureSubmittedEvent() {
+    if (submittedEventSent.current) return;
+    submittedEventSent.current = true;
+    captureCheckoutEvent("credit_card_checkout_submitted", {
+      cycle,
+      qtdAcomodacao: accommodations,
+    });
+    window.setTimeout(() => {
+      submittedEventSent.current = false;
+    }, 0);
+  }
+
   async function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submissionInProgress.current) return;
     setError("");
-
+    captureSubmittedEvent();
     if (!validCheckout || !cycle) {
       setError("O link de pagamento está incompleto ou inválido.");
       return;
@@ -171,10 +226,7 @@ export default function AssinaturaCartao() {
       return;
     }
 
-    posthog.capture("credit_card_checkout_submitted", {
-      cycle,
-      qtdAcomodacao: accommodations,
-    });
+    submissionInProgress.current = true;
     setSubmitting(true);
     try {
       const response = await fetch(
@@ -186,6 +238,7 @@ export default function AssinaturaCartao() {
             userId: saasId,
             qtdAcomodacao: accommodations,
             cycle,
+            emailReminder,
             cardForm: {
               ...cardForm,
               holderName: cardForm.holderName.trim(),
@@ -203,10 +256,14 @@ export default function AssinaturaCartao() {
       }
 
       if (!response.ok) {
-        if (result.providerStatus && result.errors?.length) {
-          posthog.capture("credit_card_declined", {
+        if (
+          typeof result.providerStatus === "number" ||
+          Boolean(result.errors?.length)
+        ) {
+          captureCheckoutEvent("credit_card_declined", {
             providerStatus: result.providerStatus,
-            errorCodes: result.errors.map((item) => item.code).filter(Boolean),
+            errorCodes:
+              result.errors?.map((item) => item.code).filter(Boolean) || [],
             cycle,
             qtdAcomodacao: accommodations,
           });
@@ -233,11 +290,16 @@ export default function AssinaturaCartao() {
       if (typeof result.token !== "string") {
         throw new Error("O servidor não retornou o token de acesso.");
       }
-      posthog.capture("credit_card_subscription_created", {
+      captureCheckoutEvent("credit_card_subscription_created", {
         cycle,
         qtdAcomodacao: accommodations,
         value: quote.value,
       });
+      if (result.reminderScheduled === false) {
+        setRedirectError(
+          "A assinatura foi criada, mas não conseguimos agendar o aviso por e-mail. Entre em contato com o suporte para confirmar o lembrete.",
+        );
+      }
       setLoginToken(result.token);
       setSuccess(true);
       setCardForm({
@@ -254,6 +316,7 @@ export default function AssinaturaCartao() {
           : "Erro de comunicação. Tente novamente.",
       );
     } finally {
+      submissionInProgress.current = false;
       setSubmitting(false);
     }
   }
@@ -272,9 +335,14 @@ export default function AssinaturaCartao() {
   if (success) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-zinc-100 p-6">
-        <p className="rounded-lg bg-emerald-50 p-4 text-emerald-800">
-          Assinatura criada. Redirecionando você para o tour...
-        </p>
+        <div className="max-w-md space-y-3 rounded-lg bg-emerald-50 p-4 text-emerald-800">
+          <p>Assinatura criada. Redirecionando você para o tour...</p>
+          {redirectError && (
+            <p role="alert" className="text-sm text-amber-800">
+              {redirectError}
+            </p>
+          )}
+        </div>
       </main>
     );
   }
@@ -284,6 +352,7 @@ export default function AssinaturaCartao() {
       <form
         className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow"
         onSubmit={submitPayment}
+        onInvalidCapture={captureSubmittedEvent}
       >
         <h1 className="text-xl font-semibold text-[#0E3447]">
           Dados do cartão
@@ -298,10 +367,7 @@ export default function AssinaturaCartao() {
               {formatCurrency(quote.value)}
               {cycle === "MONTHLY" ? " / mês" : " / ano"}
             </p>
-            <p>
-              {quote.freeDays} dias grátis. A primeira cobrança é em{" "}
-              {formatDate(quote.nextDueDate)}. Cancele quando quiser.
-            </p>
+            <p>{quote.freeDays} dias grátis.</p>
           </section>
         ) : (
           <p role="status" className="text-sm text-zinc-600">
@@ -395,6 +461,23 @@ export default function AssinaturaCartao() {
             placeholder="CVV"
           />
         </label>
+
+        <label className="flex items-start gap-2 text-sm text-zinc-700">
+          <input
+            type="checkbox"
+            checked={emailReminder}
+            onChange={(event) => setEmailReminder(event.target.checked)}
+            className="mt-1"
+          />
+          <span>Me avise por e-mail 3 dias antes da cobrança</span>
+        </label>
+
+        {quote && (
+          <p className="text-center text-sm text-zinc-600">
+            Sem cobrança hoje. A primeira cobrança é em{" "}
+            {formatDate(quote.nextDueDate)} e você cancela quando quiser.
+          </p>
+        )}
 
         {error && (
           <p

@@ -1,12 +1,14 @@
 import posthog from '../../posthog';
 import { InputMask } from "@react-input/mask"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Notify from "../notify/Notify"
 
 
 export default function CartaoCredito() {
     const apiURL = import.meta.env.VITE_API_URL
     const [notify, setNotify] = useState({ type: 1, text: 'Criado!' })
+    const [submitting, setSubmitting] = useState(false)
+    const submissionInProgress = useRef(false)
 
     const [showNotify, setShowNotify] = useState<boolean>(false)
     const [user, setUser] = useState<{ email: string, senha: string }>({ email: '', senha: '' })
@@ -52,6 +54,9 @@ export default function CartaoCredito() {
     }, [])
 
     async function pagamento(pbody: any) {
+        if (submissionInProgress.current) return
+        submissionInProgress.current = true
+        setSubmitting(true)
         const storage = window.localStorage.getItem('ph_pay_acc')
         let pay = ''
         await fetch(`${apiURL}/assinatura/${storage}`, {
@@ -89,6 +94,14 @@ export default function CartaoCredito() {
                         setShowNotify(false);
                     }, 3000)
                 }
+            })
+            .catch(() => {
+                setNotify({ type: 2, text: 'Erro de comunicação. Tente novamente!' })
+                setShowNotify(true)
+            })
+            .finally(() => {
+                submissionInProgress.current = false
+                setSubmitting(false)
             })
     }
     return (
@@ -131,7 +144,10 @@ export default function CartaoCredito() {
                 </div>
 
                 <section className='flex gap-10 mt-4'>
-                    <button className={`py-2 text-white text-xl font-medium px-10 rounded-lg bg-primary`}
+                    <button
+                        type="button"
+                        disabled={submitting}
+                        className={`py-2 text-white text-xl font-medium px-10 rounded-lg bg-primary disabled:cursor-not-allowed disabled:opacity-60`}
                         onClick={() => {
                             const nome = document.getElementById('nome') as HTMLInputElement
                             const num_card = document.getElementById('num-card') as HTMLInputElement
@@ -148,7 +164,7 @@ export default function CartaoCredito() {
                                 })
                             }
                         }}
-                    >Avançar</button>
+                    >{submitting ? "Processando..." : "Avançar"}</button>
                 </section>
             </form>
         </section>
