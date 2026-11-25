@@ -90,6 +90,26 @@ export default function AssinaturaCartao() {
   const openedEventSent = useRef(false);
   const submittedEventSent = useRef(false);
   const submissionInProgress = useRef(false);
+  const checkoutOutcome = useRef<
+    "pending" | "declined" | "abandoned" | "created"
+  >("pending");
+
+  useEffect(() => {
+    if (!validCheckout) return;
+
+    function captureAbandonedCheckout() {
+      if (checkoutOutcome.current !== "pending") return;
+      captureCheckoutEvent("credit_card_checkout_abandoned", {
+        cycle,
+        qtdAcomodacao: accommodations,
+      });
+      checkoutOutcome.current = "abandoned";
+    }
+
+    window.addEventListener("pagehide", captureAbandonedCheckout);
+    return () =>
+      window.removeEventListener("pagehide", captureAbandonedCheckout);
+  }, [accommodations, cycle, validCheckout]);
 
   useEffect(() => {
     if (!validCheckout || !cycle) return;
@@ -260,6 +280,7 @@ export default function AssinaturaCartao() {
           typeof result.providerStatus === "number" ||
           Boolean(result.errors?.length)
         ) {
+          checkoutOutcome.current = "declined";
           captureCheckoutEvent("credit_card_declined", {
             providerStatus: result.providerStatus,
             errorCodes:
@@ -290,6 +311,7 @@ export default function AssinaturaCartao() {
       if (typeof result.token !== "string") {
         throw new Error("O servidor não retornou o token de acesso.");
       }
+      checkoutOutcome.current = "created";
       captureCheckoutEvent("credit_card_subscription_created", {
         cycle,
         qtdAcomodacao: accommodations,
@@ -476,6 +498,7 @@ export default function AssinaturaCartao() {
           <p className="text-center text-sm text-zinc-600">
             Sem cobrança hoje. A primeira cobrança é em{" "}
             {formatDate(quote.nextDueDate)} e você cancela quando quiser.
+            Você terá {quote.freeDays} dias grátis para testar o ProHost.
           </p>
         )}
 

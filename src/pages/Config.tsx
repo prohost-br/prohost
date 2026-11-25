@@ -20,6 +20,20 @@ export default function Config() {
   const [notify, setNotify] = useState({ type: 1, text: "Criado!" });
   const [showNotify, setShowNotify] = useState<boolean>(false);
   const [terceiro, setTerceiro] = useState<any[]>([]);
+  const expiredCheckoutAccommodations = Number(statusData?.qtd_acomodacao);
+  const expiredCheckoutUrl =
+    dataToken?.id &&
+    `/assinatura/cartao?${new URLSearchParams({
+      saasId: String(dataToken.id),
+      qtdAcomodacao: String(
+        Number.isInteger(expiredCheckoutAccommodations) &&
+          expiredCheckoutAccommodations >= 1 &&
+          expiredCheckoutAccommodations <= 30
+          ? expiredCheckoutAccommodations
+          : 1,
+      ),
+      cycle: statusData?.ciclo === "YEARLY" ? "YEARLY" : "MONTHLY",
+    }).toString()}`;
 
   function dateFormat(dataISO: string) {
     if (dataISO == "") return "";
@@ -283,9 +297,23 @@ export default function Config() {
                 Seu acesso está bloqueado
               </div>
               <p className="text-primary text-3xl">
-                Para continuar escolha um plano abaixo
+                Seu teste terminou. Continue com 7 dias grátis e escolha o
+                pagamento com cartão.
               </p>
-              <MelhorarPlanos upgrade={false} />
+              {expiredCheckoutUrl ? (
+                <button
+                  type="button"
+                  className="w-full rounded-lg bg-primary px-5 py-3 font-semibold text-white"
+                  onClick={() => window.location.assign(expiredCheckoutUrl)}
+                >
+                  Continuar com cartão
+                </button>
+              ) : (
+                <p role="alert" className="text-sm text-red-700">
+                  Não foi possível identificar sua conta para abrir o
+                  pagamento. Entre em contato com o suporte.
+                </p>
+              )}
             </div>
           )}
         </div>

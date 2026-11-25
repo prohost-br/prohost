@@ -105,9 +105,22 @@ export default function SidebarMenu({ route }: { route: string }) {
           new Date(data.trial_end) <
             new Date(new Date().setDate(new Date().getDate())) &&
           page != "/assinatura" &&
+          page != "/assinatura/cartao" &&
           !startingCheckoutTour
         ) {
-          location.assign("/assinatura");
+          const accommodations = Number(data.qtd_acomodacao);
+          const params = new URLSearchParams({
+            saasId: String(dataToken.id),
+            qtdAcomodacao: String(
+              Number.isInteger(accommodations) &&
+                accommodations >= 1 &&
+                accommodations <= 30
+                ? accommodations
+                : 1,
+            ),
+            cycle: data.ciclo === "YEARLY" ? "YEARLY" : "MONTHLY",
+          });
+          location.assign(`/assinatura/cartao?${params.toString()}`);
         } else if (
           dataToken?.acomodacoes &&
           dataToken.acomodacoes.length > 0 &&

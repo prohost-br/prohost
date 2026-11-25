@@ -8,7 +8,8 @@ export const SideBarProvider = ({ children }: { children: React.JSX.Element }) =
         pagamento: string,
         qtd_acomodacao: number,
         status: string,
-        trial_end: string
+        trial_end: string,
+        ciclo?: string
     } | null>(null)
     const [dataToken, setDataToken] = useState<{
         id: number,
