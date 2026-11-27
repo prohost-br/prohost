@@ -27,6 +27,49 @@ interface Acomodacao {
   saas: { id: number };
 }
 
+const acomodacaoVazia: Acomodacao = {
+  id: 0,
+  tipo: "",
+  comissao: 0,
+  data_ini_ope: "",
+  descricao: "",
+  endereco: "",
+  check_in_p: "",
+  check_out_p: "",
+  foto: "",
+  nome: "",
+  numero_hospedes: 0,
+  valor_imovel: 0,
+  desativado: false,
+  saas: { id: 0 },
+};
+
+const PERIODOS = [
+  "m-atual",
+  "m-passado",
+  "a-atual",
+  "a-passado",
+  "personalizado",
+] as const;
+
+type Periodo = (typeof PERIODOS)[number];
+
+function isPeriodo(value: string | null): value is Periodo {
+  return PERIODOS.some((periodo) => periodo === value);
+}
+
+function isValidDateString(value: string | null): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
 function getDaysInMonth(month: number, year: number) {
   return new Date(year, month, 0).getDate();
 }
@@ -37,7 +80,7 @@ const getPeriodoDates = (
   ateData: string,
   date: Date,
 ) => {
-  const ano: any = date.getFullYear();
+  const ano = date.getFullYear();
   const mes = date.getMonth() + 1;
 
   const pad = (n: number) => `${n}`.padStart(2, "0");
@@ -105,15 +148,27 @@ export default function Dashboard() {
     "dezembro",
   ];
   const date = new Date();
-  const [periodo, setPeriodo] = useState(
-    localStorage.getItem("periodo_ph") || "m-atual",
-  );
+  const defaultStart = `${date.getFullYear()}-${`0${date.getMonth() + 1}`.slice(-2)}-01`;
+  const defaultEnd = `${date.getFullYear()}-${`0${date.getMonth() + 1}`.slice(-2)}-${getDaysInMonth(date.getMonth() + 1, date.getFullYear())}`;
+  const storedPeriodo = localStorage.getItem("periodo_ph");
+  const storedDeData = localStorage.getItem("datade");
+  const storedAteData = localStorage.getItem("dataate");
+  const storedCustomPeriodIsValid =
+    isValidDateString(storedDeData) &&
+    isValidDateString(storedAteData) &&
+    storedDeData <= storedAteData;
+  const initialPeriodo =
+    isPeriodo(storedPeriodo) &&
+    (storedPeriodo !== "personalizado" || storedCustomPeriodIsValid)
+      ? storedPeriodo
+      : "m-atual";
+  const [periodo, setPeriodo] = useState<Periodo>(initialPeriodo);
   const [sessao, setSessao] = useState(0);
   const [deData, setDeData] = useState(
-    `${date.getFullYear()}-${`0${date.getMonth() + 1}`.slice(-2)}-01`,
+    isValidDateString(storedDeData) ? storedDeData : defaultStart,
   );
   const [ateData, setAteData] = useState(
-    `${date.getFullYear()}-${`0${date.getMonth() + 1}`.slice(-2)}-${getDaysInMonth(date.getMonth() + 1, date.getFullYear())}`,
+    isValidDateString(storedAteData) ? storedAteData : defaultEnd,
   );
   const [resultadoGestor, setResultadoGestor] = useState<
     {
@@ -154,7 +209,7 @@ export default function Dashboard() {
       `ph-onboarding-guiado-tour-pulado-${dataToken?.id}`,
     ) === "true";
   const tourIsNotShownForExistingAccommodations =
-    acomodacao.length > 0 && acomodacao[0].id !== 0;
+    acomodacao.length > 0 && acomodacao[0]?.id !== 0;
   const showOnboardingGuiado =
     Boolean(dataToken?.id) &&
     (statusData?.qtd_acomodacao ?? 0) >= 10 &&
@@ -188,28 +243,23 @@ export default function Dashboard() {
       const data: Acomodacao[] = await fetchJson(
         `${apiURL}/acomodacao/names/${dataToken.id}`,
       );
-      setAcomodacao(
-        data.filter((e) => !e.desativado).length > 0
-          ? data.filter((e) => !e.desativado)
-          : [
-              {
-                id: 0,
-                tipo: "",
-                comissao: 0,
-                data_ini_ope: "",
-                descricao: "",
-                endereco: "",
-                check_in_p: "",
-                check_out_p: "",
-                foto: "",
-                nome: "",
-                numero_hospedes: 0,
-                valor_imovel: 0,
-                desativado: false,
-                saas: { id: 0 },
-              },
-            ],
-      );
+      if (!Array.isArray(data)) {
+        throw new Error("A resposta de acomodações não é uma lista.");
+      }
+
+      const ativas = data.filter((item) => item && !item.desativado);
+      setAcomodacao(ativas.length > 0 ? ativas : [acomodacaoVazia]);
+
+      const storedFilter = localStorage.getItem("acfil");
+      const selectedFilter =
+        storedFilter &&
+        ativas.some((item) => String(item.id) === storedFilter)
+          ? storedFilter
+          : "all";
+      setFilterAC(selectedFilter);
+      if (storedFilter !== selectedFilter) {
+        localStorage.setItem("acfil", selectedFilter);
+      }
     } catch (err) {
       console.error("Erro ao carregar acomodações:", err);
     }
@@ -467,9 +517,12 @@ export default function Dashboard() {
   async function permissoes() {
     setLoaded(true);
     try {
+      if (!Number.isInteger(dataToken?.idUsu) || !dataToken.idUsu) {
+        throw new Error("ID do usuário ausente ao carregar permissões.");
+      }
       const data = await fetchJson(`${apiURL}/users/${dataToken.idUsu}`);
       setPermissao(
-        data.dashboard || { indiOpe: 0, resultAc: 0, resultGestor: 0 },
+        data?.dashboard || { indiOpe: 0, resultAc: 0, resultGestor: 0 },
       );
     } catch (err) {
       console.error("Erro ao carregar permissões:", err);
@@ -481,8 +534,19 @@ export default function Dashboard() {
   const runningRef = useRef(false);
   const loadAll = async (databw: [string, string]) => {
     const params = new URLSearchParams(window.location.search);
-    const ss = Number(params.get("ss"));
+    const storedSession = params.get("ss");
+    const ss = ["0", "1", "2"].includes(storedSession ?? "")
+      ? Number(storedSession)
+      : 0;
     if (!dataToken?.id || runningRef.current) return;
+    if (
+      !isValidDateString(databw[0]) ||
+      !isValidDateString(databw[1]) ||
+      databw[0] > databw[1]
+    ) {
+      console.error("Período inválido. As chamadas do dashboard foram ignoradas.");
+      return;
+    }
     runningRef.current = true;
     try {
       await permissoes();
@@ -513,10 +577,13 @@ export default function Dashboard() {
     if (dataToken) {
       if (acomodacao.length > 0) {
         const params = new URLSearchParams(window.location.search);
-        const ss = Number(params.get("ss"));
-        setSessao(isNaN(ss) ? 0 : ss);
+        const storedSession = params.get("ss");
+        const ss = ["0", "1", "2"].includes(storedSession ?? "")
+          ? Number(storedSession)
+          : 0;
+        setSessao(ss);
         const { de, ate } = getPeriodoDates(
-          localStorage.getItem("periodo_ph") || "m-atual",
+          periodo,
           deData,
           ateData,
           new Date(),
@@ -532,23 +599,10 @@ export default function Dashboard() {
     }
   }, [filterAC, dataToken, periodo, deData, ateData, acomodacao, sessao]);
 
-  useEffect(() => {
-    const storedAc = localStorage.getItem("acfil");
-    const storedPeriodo = localStorage.getItem("periodo_ph");
-    if (storedAc) setFilterAC(storedAc);
-    if (storedPeriodo) {
-      setPeriodo(storedPeriodo);
-      if (storedPeriodo === "personalizado") {
-        setDeData(localStorage.getItem("datade") || "");
-        setAteData(localStorage.getItem("dataate") || "");
-      }
-    }
-  }, []);
-
   return loaded ? (
     <div className="w-full px-8">
       {/* {acomodacao[0].id == 0 && <Tour />} */}
-      {(acomodacao[0].id == 0 || startCheckoutTour) && <TourRelatorio />}
+      {(acomodacao[0]?.id === 0 || startCheckoutTour) && <TourRelatorio />}
       {/* <TourRelatorio /> */}
       <h3 className="text-3xl font-semibold mb-7 pt-2">Painel do Negócio</h3>
       {showOnboardingGuiado && (
@@ -578,6 +632,7 @@ export default function Dashboard() {
             id="periodo"
             value={periodo}
             onChange={(e) => {
+              if (!isPeriodo(e.target.value)) return;
               setPeriodo(e.target.value);
               localStorage.setItem("periodo_ph", e.target.value);
             }}
@@ -640,6 +695,14 @@ export default function Dashboard() {
 
                 const dataDe = new Date(inputDe.value);
                 const dataAte = new Date(inputAte.value);
+
+                if (
+                  !isValidDateString(inputDe.value) ||
+                  !isValidDateString(inputAte.value)
+                ) {
+                  alert("Informe datas válidas para o período personalizado.");
+                  return;
+                }
 
                 const anos = dataAte.getFullYear() - dataDe.getFullYear();
                 const meses = dataAte.getMonth() - dataDe.getMonth();
