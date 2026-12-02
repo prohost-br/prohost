@@ -31,8 +31,21 @@ function urlDe(input: RequestInfo | URL): string {
   return input.url;
 }
 
+// Mesma origem (esquema + host + porta) e mesmo começo de caminho. `startsWith` puro
+// deixaria passar "https://api.exemplo.com.atacante.net".
 function ehApi(url: string): boolean {
-  return API !== "" && url.startsWith(API);
+  if (API === "") return false;
+  try {
+    const alvo = new URL(url, window.location.href);
+    const api = new URL(API, window.location.href);
+    const base = api.pathname.endsWith("/") ? api.pathname : api.pathname + "/";
+    return (
+      alvo.origin === api.origin &&
+      (alvo.pathname === api.pathname || alvo.pathname.startsWith(base))
+    );
+  } catch {
+    return false;
+  }
 }
 
 function sessaoVencida(url: string) {
@@ -63,12 +76,14 @@ export function instalarAuthFetch() {
     const token = lerToken();
     let req: RequestInfo | URL = input;
     let opts: RequestInit | undefined = init;
+    let tokenInjetado = false;
     if (token) {
       const headers = new Headers(
         init?.headers ?? (input instanceof Request ? input.headers : undefined),
       );
       if (!headers.has("Authorization")) {
         headers.set("Authorization", `Bearer ${token}`);
+        tokenInjetado = true;
         if (input instanceof Request && !init) {
           req = new Request(input, { headers });
         } else {
@@ -78,7 +93,9 @@ export function instalarAuthFetch() {
     }
 
     const resposta = await original(req, opts);
-    if (resposta.status === 401) sessaoVencida(url);
+    // Só derruba a sessão quando o 401 veio do token guardado (não de um header
+    // mandado na mão, como no Admin).
+    if (resposta.status === 401 && tokenInjetado) sessaoVencida(url);
     return resposta;
   };
 }
