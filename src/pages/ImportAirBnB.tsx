@@ -8,6 +8,13 @@ import { SideBarContext } from "../contexts/SideBarMenuContext";
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL,
 });
+api.interceptors.request.use((config) => {
+  const token = window.localStorage.getItem("ph_token_acc");
+  if (token && !config.headers.Authorization) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
 
 // Interfaces baseadas no seu sistema
 interface Acomodacao {
