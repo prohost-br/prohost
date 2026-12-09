@@ -16,7 +16,7 @@ interface AdminUser {
     trial_end: string;
     origin?: string;
     assinatura_status: string;
-    sub: string;
+    sub: string | null;
     ciclo: string;
     valor_pago: string;
     plano_qtd_acomodacao: number;
@@ -149,7 +149,7 @@ export default function Admin() {
     };
 
     const getUserStatus = (user: AdminUser): UserStatusFilter => {
-        const isActive = Boolean(user.sub.length > 0);
+        const isActive = Boolean(user.sub?.length);
         const status = user.assinatura_status;
         const last_login = user.last_login || user.create_date || new Date().toISOString();
         const trial_end = user.trial_end;
